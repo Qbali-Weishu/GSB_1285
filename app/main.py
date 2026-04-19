@@ -33,11 +33,32 @@ async def analyze_schedule(request: ScheduleRequest) -> ScheduleResponse:
         
         for attendee in request.attendees:
             for event in attendee.events:
+                if event.start_time.tzinfo is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"参会者 {attendee.name} 的会议 '{event.title}' 开始时间必须带有时区信息"
+                    )
+                if event.end_time.tzinfo is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"参会者 {attendee.name} 的会议 '{event.title}' 结束时间必须带有时区信息"
+                    )
                 if event.start_time >= event.end_time:
                     raise HTTPException(
                         status_code=400,
                         detail=f"参会者 {attendee.name} 的会议 '{event.title}' 开始时间必须早于结束时间"
                     )
+        
+        if request.analysis_start is not None and request.analysis_start.tzinfo is None:
+            raise HTTPException(
+                status_code=400,
+                detail="分析起始时间必须带有时区信息"
+            )
+        if request.analysis_end is not None and request.analysis_end.tzinfo is None:
+            raise HTTPException(
+                status_code=400,
+                detail="分析结束时间必须带有时区信息"
+            )
         
         if request.work_start_hour < 0 or request.work_start_hour >= 24:
             raise HTTPException(
