@@ -26,19 +26,32 @@ def find_attendee_conflicts(attendee: Attendee) -> List[Conflict]:
     conflicts: List[Conflict] = []
     events = sorted(attendee.events, key=lambda e: e.start_time)
     
-    for i in range(len(events)):
-        for j in range(i + 1, len(events)):
-            event1 = events[i]
-            event2 = events[j]
-            
-            overlap = check_event_conflict(event1, event2)
-            if overlap:
-                conflicts.append(Conflict(
-                    event1=event1,
-                    event2=event2,
-                    overlap_start=overlap[0],
-                    overlap_end=overlap[1]
-                ))
+    if len(events) < 2:
+        return conflicts
+    
+    active_events: List[Event] = [events[0]]
+    
+    for i in range(1, len(events)):
+        current_event = events[i]
+        
+        events_to_remove = []
+        for active in active_events:
+            if active.end_time <= current_event.start_time:
+                events_to_remove.append(active)
+            else:
+                overlap = check_event_conflict(active, current_event)
+                if overlap:
+                    conflicts.append(Conflict(
+                        event1=active,
+                        event2=current_event,
+                        overlap_start=overlap[0],
+                        overlap_end=overlap[1]
+                    ))
+        
+        for event_to_remove in events_to_remove:
+            active_events.remove(event_to_remove)
+        
+        active_events.append(current_event)
     
     return conflicts
 
@@ -74,7 +87,7 @@ def split_cross_day_event(event: Event) -> List[Event]:
         day_end = datetime.combine(next_day, time.min, tzinfo=current_start.tzinfo)
         
         split_events.append(Event(
-            title=f"{event.title} (Day {len(split_events) + 1})",
+            title=event.title,
             start_time=current_start,
             end_time=day_end
         ))
@@ -83,7 +96,7 @@ def split_cross_day_event(event: Event) -> List[Event]:
     
     if current_start < end:
         split_events.append(Event(
-            title=f"{event.title} (Day {len(split_events) + 1})",
+            title=event.title,
             start_time=current_start,
             end_time=end
         ))
