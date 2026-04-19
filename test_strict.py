@@ -557,6 +557,368 @@ def test_complete_integration_strict():
     print("✓ 测试8通过: 完整集成")
 
 
+def test_both_people_busy_same_time_strict():
+    """测试9: 两人同时开会场景 - 严格版
+    
+    场景：
+    - 张三（上海）: 10:00-11:00 有会
+    - 李四（纽约）: 22:00-23:00 有会（前一天）
+    
+    时区分析：
+    - 上海 10:00 UTC+8 = UTC 02:00
+    - 纽约 22:00 UTC-4 = UTC 02:00
+    
+    结论：两人在同一UTC时间都有空？不，都在开会！
+    
+    正确理解：
+    - 张三（上海）10:00-11:00 开会 = UTC 02:00-03:00
+    - 李四（纽约）前一天22:00-23:00 开会 = UTC 02:00-03:00
+    
+    所以两人在 UTC 02:00-03:00 都在开会！
+    
+    参考时区：上海
+    - 工作时间：9:00-18:00 上海时间
+    - 张三繁忙：10:00-11:00
+    - 李四繁忙（纽约时间）：前一天22:00-23:00 = 上海时间当天10:00-11:00
+    
+    所以：
+    - 10:00-11:00 两人都在开会 → 共同繁忙
+    - 空闲区间应该是：9:00-10:00 和 11:00-18:00
+    """
+    
+    shanghai_tz = pytz.timezone('Asia/Shanghai')
+    ny_tz = pytz.timezone('America/New_York')
+    
+    print("\n" + "=" * 50)
+    print("测试9: 两人同时开会场景")
+    print("=" * 50)
+    
+    shanghai_10am = shanghai_tz.localize(datetime(2026, 4, 20, 10, 0))
+    shanghai_11am = shanghai_tz.localize(datetime(2026, 4, 20, 11, 0))
+    
+    ny_10pm = ny_tz.localize(datetime(2026, 4, 19, 22, 0))
+    ny_11pm = ny_tz.localize(datetime(2026, 4, 19, 23, 0))
+    
+    print(f"\n时区转换验证：")
+    print(f"  上海 10:00 UTC+8 = UTC {shanghai_10am.astimezone(pytz.UTC)}")
+    print(f"  上海 11:00 UTC+8 = UTC {shanghai_11am.astimezone(pytz.UTC)}")
+    print(f"  纽约 22:00 UTC-4 (前一天) = UTC {ny_10pm.astimezone(pytz.UTC)}")
+    print(f"  纽约 23:00 UTC-4 (前一天) = UTC {ny_11pm.astimezone(pytz.UTC)}")
+    
+    assert shanghai_10am.astimezone(pytz.UTC) == ny_10pm.astimezone(pytz.UTC), \
+        f"上海10:00和纽约前一天22:00应该是同一个UTC时间"
+    assert shanghai_11am.astimezone(pytz.UTC) == ny_11pm.astimezone(pytz.UTC), \
+        f"上海11:00和纽约前一天23:00应该是同一个UTC时间"
+    
+    print(f"\n✓ 验证：两人会议时间完全相同 (UTC 02:00-03:00)")
+    
+    attendees = [
+        Attendee(
+            id="1",
+            name="张三（上海）",
+            timezone="Asia/Shanghai",
+            events=[
+                Event(
+                    title="团队会议",
+                    start_time=shanghai_10am,
+                    end_time=shanghai_11am
+                )
+            ]
+        ),
+        Attendee(
+            id="2",
+            name="李四（纽约）",
+            timezone="America/New_York",
+            events=[
+                Event(
+                    title="客户会议",
+                    start_time=ny_10pm,
+                    end_time=ny_11pm
+                )
+            ]
+        )
+    ]
+    
+    request = ScheduleRequest(
+        attendees=attendees,
+        work_start_hour=9,
+        work_end_hour=18,
+        reference_timezone='Asia/Shanghai'
+    )
+    
+    response = process_schedule_request(request)
+    
+    free_slots = response.common_free_slots
+    
+    print(f"\n检测到 {len(free_slots)} 个空闲区间:")
+    for i, slot in enumerate(free_slots):
+        print(f"  区间{i+1}: {slot.start_time} ~ {slot.end_time} ({slot.duration_minutes}分钟)")
+    
+    print(f"\n期望结果：")
+    print(f"  - 共同繁忙时段: 10:00-11:00（两人都在开会）")
+    print(f"  - 空闲区间1: 09:00-10:00 (60分钟)")
+    print(f"  - 空闲区间2: 11:00-18:00 (420分钟)")
+    
+    assert len(free_slots) == 2, f"应该有2个空闲区间，但有 {len(free_slots)} 个"
+    
+    slot1 = free_slots[0]
+    assert_dt_equal(slot1.start_time, create_dt(2026, 4, 20, 9, 0), "第一个空闲区间开始时间")
+    assert_dt_equal(slot1.end_time, create_dt(2026, 4, 20, 10, 0), "第一个空闲区间结束时间")
+    assert slot1.duration_minutes == 60, f"第一个空闲区间应该是60分钟，但实际是 {slot1.duration_minutes} 分钟"
+    
+    slot2 = free_slots[1]
+    assert_dt_equal(slot2.start_time, create_dt(2026, 4, 20, 11, 0), "第二个空闲区间开始时间")
+    assert_dt_equal(slot2.end_time, create_dt(2026, 4, 20, 18, 0), "第二个空闲区间结束时间")
+    assert slot2.duration_minutes == 420, f"第二个空闲区间应该是420分钟，但实际是 {slot2.duration_minutes} 分钟"
+    
+    print("\n✓ 测试9通过: 两人同时开会场景")
+
+
+def test_full_day_occupied_strict():
+    """测试10: 全天被会议占满场景 - 严格版
+    
+    场景：
+    - 工作时间：9:00-18:00
+    - 会议1: 9:00-12:00
+    - 会议2: 12:00-15:00
+    - 会议3: 15:00-18:00
+    
+    结果：工作时间完全被占满，空闲区间应该是空列表 []
+    """
+    
+    print("\n" + "=" * 50)
+    print("测试10: 全天被会议占满场景")
+    print("=" * 50)
+    
+    attendees = [
+        Attendee(
+            id="1",
+            name="张三",
+            timezone="Asia/Shanghai",
+            events=[
+                Event(
+                    title="上午会议",
+                    start_time=create_dt(2026, 4, 20, 9, 0),
+                    end_time=create_dt(2026, 4, 20, 12, 0)
+                ),
+                Event(
+                    title="下午会议1",
+                    start_time=create_dt(2026, 4, 20, 12, 0),
+                    end_time=create_dt(2026, 4, 20, 15, 0)
+                ),
+                Event(
+                    title="下午会议2",
+                    start_time=create_dt(2026, 4, 20, 15, 0),
+                    end_time=create_dt(2026, 4, 20, 18, 0)
+                )
+            ]
+        )
+    ]
+    
+    request = ScheduleRequest(
+        attendees=attendees,
+        analysis_start=create_dt(2026, 4, 20, 0, 0),
+        analysis_end=create_dt(2026, 4, 21, 0, 0),
+        work_start_hour=9,
+        work_end_hour=18,
+        reference_timezone='Asia/Shanghai'
+    )
+    
+    response = process_schedule_request(request)
+    
+    free_slots = response.common_free_slots
+    
+    print(f"\n会议安排：")
+    print(f"  - 9:00-12:00 上午会议")
+    print(f"  - 12:00-15:00 下午会议1")
+    print(f"  - 15:00-18:00 下午会议2")
+    print(f"  - 工作时间: 9:00-18:00")
+    print(f"\n检测到 {len(free_slots)} 个空闲区间")
+    
+    assert len(free_slots) == 0, f"工作时间完全被占满，空闲区间应该是空列表，但有 {len(free_slots)} 个"
+    
+    print("\n✓ 验证：工作时间完全被占满，空闲区间是空列表 []")
+    print("✓ 测试10通过: 全天被会议占满场景")
+
+
+def test_dst_transition_march_strict():
+    """测试11: 夏令时开始日测试（2026年3月8日）- 严格版
+    
+    美国夏令时：2026年3月8日 2:00 AM → 3:00 AM
+    即：2:00-3:00 这一小时不存在
+    
+    场景：
+    - 纽约时间 3月8日 1:30-3:30 有会
+    - 转换到 UTC 后应该如何计算？
+    
+    注意：中国不使用夏令时，但美国使用。
+    测试目的：确保代码在处理有夏令时切换的时区时不会出错。
+    """
+    
+    print("\n" + "=" * 50)
+    print("测试11: 夏令时开始日（2026年3月8日）")
+    print("=" * 50)
+    
+    ny_tz = pytz.timezone('America/New_York')
+    
+    print(f"\n美国夏令时说明：")
+    print(f"  - 2026年3月8日 2:00 AM → 3:00 AM")
+    print(f"  - 即：2:00-3:00 这一小时不存在")
+    print(f"  - 当天实际只有23小时")
+    
+    naive_dt_130 = datetime(2026, 3, 8, 1, 30)
+    naive_dt_330 = datetime(2026, 3, 8, 3, 30)
+    
+    dt_130 = ny_tz.localize(naive_dt_130, is_dst=None)
+    dt_330 = ny_tz.localize(naive_dt_330, is_dst=None)
+    
+    print(f"\n会议时间（纽约）：")
+    print(f"  - 开始: {dt_130}")
+    print(f"  - 结束: {dt_330}")
+    
+    dt_130_utc = dt_130.astimezone(pytz.UTC)
+    dt_330_utc = dt_330.astimezone(pytz.UTC)
+    
+    print(f"\n转换为 UTC：")
+    print(f"  - 开始: {dt_130_utc}")
+    print(f"  - 结束: {dt_330_utc}")
+    
+    duration_hours = (dt_330_utc - dt_130_utc).total_seconds() / 3600
+    print(f"\n会议实际时长：{duration_hours} 小时")
+    print(f"  (因为夏令时切换，1:30-3:30 实际只有1小时)")
+    
+    attendees = [
+        Attendee(
+            id="1",
+            name="李四（纽约）",
+            timezone="America/New_York",
+            events=[
+                Event(
+                    title="夏令时切换日会议",
+                    start_time=dt_130,
+                    end_time=dt_330
+                )
+            ]
+        )
+    ]
+    
+    request = ScheduleRequest(
+        attendees=attendees,
+        analysis_start=pytz.timezone('America/New_York').localize(datetime(2026, 3, 8, 0, 0)),
+        analysis_end=pytz.timezone('America/New_York').localize(datetime(2026, 3, 9, 0, 0)),
+        work_start_hour=9,
+        work_end_hour=18,
+        reference_timezone='America/New_York'
+    )
+    
+    response = process_schedule_request(request)
+    
+    free_slots = response.common_free_slots
+    
+    print(f"\n检测到 {len(free_slots)} 个空闲区间")
+    for i, slot in enumerate(free_slots):
+        print(f"  区间{i+1}: {slot.start_time} ~ {slot.end_time} ({slot.duration_minutes}分钟)")
+    
+    print(f"\n验证：")
+    print(f"  - 会议时间: 1:30-3:30 (非工作时间)")
+    print(f"  - 工作时间: 9:00-18:00")
+    print(f"  - 期望：工作时间内没有会议，应该有1个空闲区间 (9:00-18:00 = 540分钟)")
+    
+    assert len(free_slots) == 1, f"应该有1个空闲区间，但有 {len(free_slots)} 个"
+    assert free_slots[0].duration_minutes == 540, f"空闲区间应该是540分钟，但实际是 {free_slots[0].duration_minutes} 分钟"
+    
+    print("\n✓ 测试11通过: 夏令时开始日（2026年3月8日）")
+
+
+def test_dst_transition_november_strict():
+    """测试12: 夏令时结束日测试（2026年11月1日）- 严格版
+    
+    美国夏令时：2026年11月1日 2:00 AM → 1:00 AM
+    即：1:00-2:00 这一小时重复两次
+    
+    场景：
+    - 纽约时间 11月1日 1:30-2:30 有会
+    - 转换到 UTC 后应该如何计算？
+    
+    注意：中国不使用夏令时，但美国使用。
+    测试目的：确保代码在处理有夏令时切换的时区时不会出错。
+    """
+    
+    print("\n" + "=" * 50)
+    print("测试12: 夏令时结束日（2026年11月1日）")
+    print("=" * 50)
+    
+    ny_tz = pytz.timezone('America/New_York')
+    
+    print(f"\n美国夏令时说明：")
+    print(f"  - 2026年11月1日 2:00 AM → 1:00 AM")
+    print(f"  - 即：1:00-2:00 这一小时重复两次")
+    print(f"  - 当天实际有25小时")
+    
+    naive_dt_130 = datetime(2026, 11, 1, 1, 30)
+    naive_dt_230 = datetime(2026, 11, 1, 2, 30)
+    
+    dt_130 = ny_tz.localize(naive_dt_130, is_dst=True)
+    dt_230 = ny_tz.localize(naive_dt_230, is_dst=False)
+    
+    print(f"\n会议时间（纽约）：")
+    print(f"  - 开始: {dt_130} (DST=True)")
+    print(f"  - 结束: {dt_230} (DST=False)")
+    
+    dt_130_utc = dt_130.astimezone(pytz.UTC)
+    dt_230_utc = dt_230.astimezone(pytz.UTC)
+    
+    print(f"\n转换为 UTC：")
+    print(f"  - 开始: {dt_130_utc}")
+    print(f"  - 结束: {dt_230_utc}")
+    
+    duration_hours = (dt_230_utc - dt_130_utc).total_seconds() / 3600
+    print(f"\n会议实际时长：{duration_hours} 小时")
+    print(f"  (因为夏令时切换，1:30-2:30 实际有2小时)")
+    
+    attendees = [
+        Attendee(
+            id="1",
+            name="李四（纽约）",
+            timezone="America/New_York",
+            events=[
+                Event(
+                    title="夏令时切换日会议",
+                    start_time=dt_130,
+                    end_time=dt_230
+                )
+            ]
+        )
+    ]
+    
+    request = ScheduleRequest(
+        attendees=attendees,
+        analysis_start=pytz.timezone('America/New_York').localize(datetime(2026, 11, 1, 0, 0)),
+        analysis_end=pytz.timezone('America/New_York').localize(datetime(2026, 11, 2, 0, 0)),
+        work_start_hour=9,
+        work_end_hour=18,
+        reference_timezone='America/New_York'
+    )
+    
+    response = process_schedule_request(request)
+    
+    free_slots = response.common_free_slots
+    
+    print(f"\n检测到 {len(free_slots)} 个空闲区间")
+    for i, slot in enumerate(free_slots):
+        print(f"  区间{i+1}: {slot.start_time} ~ {slot.end_time} ({slot.duration_minutes}分钟)")
+    
+    print(f"\n验证：")
+    print(f"  - 会议时间: 1:30-2:30 (非工作时间)")
+    print(f"  - 工作时间: 9:00-18:00")
+    print(f"  - 期望：工作时间内没有会议，应该有1个空闲区间 (9:00-18:00 = 540分钟)")
+    
+    assert len(free_slots) == 1, f"应该有1个空闲区间，但有 {len(free_slots)} 个"
+    assert free_slots[0].duration_minutes == 540, f"空闲区间应该是540分钟，但实际是 {free_slots[0].duration_minutes} 分钟"
+    
+    print("\n✓ 测试12通过: 夏令时结束日（2026年11月1日）")
+
+
 def main():
     print("\n" + "=" * 60)
     print("  严格测试 - 开始执行")
@@ -572,6 +934,10 @@ def main():
         test_cross_timezone_strict()
         test_cross_day_boundary_strict()
         test_complete_integration_strict()
+        test_both_people_busy_same_time_strict()
+        test_full_day_occupied_strict()
+        test_dst_transition_march_strict()
+        test_dst_transition_november_strict()
         
         print("\n" + "=" * 60)
         print("  ✓ 所有严格测试通过！")
